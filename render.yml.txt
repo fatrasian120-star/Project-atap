@@ -1,0 +1,58 @@
+name: render-suara-langkah
+on:
+  workflow_dispatch:
+    inputs:
+      shard:
+        description: "Jumlah frame per job (default 90)"
+        default: "90"
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        run: |
+          python3 - << 'PY' >> $GITHUB_OUTPUT
+          import json, os
+          n = 2459; s = int("${{ inputs.shard }}" or 90)
+          inc = [{"a": a, "b": min(a + s - 1, n - 1), "id": f"{a:04d}"} for a in range(0, n, s)]
+          print("matrix=" + json.dumps({"include": inc}))
+          PY
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install --no-audit --no-fund && npx playwright install --with-deps chromium
+      - name: Render frame ${{ matrix.a }}-${{ matrix.b }}
+        run: node render.mjs frames "${{ matrix.a }}-${{ matrix.b }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.id }}
+          path: frames/*.jpg
+          compression-level: 0
+  finish:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install numpy pillow && sudo apt-get update -y && sudo apt-get install -y ffmpeg
+      - uses: actions/download-artifact@v4
+        with: { pattern: "frames-*", merge-multiple: true, path: frames }
+      - name: Suara (musik + SFX 50% dari suara) lalu encode
+        run: |
+          mkdir -p out
+          python3 audio.py
+          python3 mix.py voice.mp3 music.wav sfx.wav
+          bash finish.sh "Suara Langkah di Atap"
+      - uses: actions/upload-artifact@v4
+        with: { name: video-suara-langkah, path: out/* }
